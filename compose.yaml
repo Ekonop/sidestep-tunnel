@@ -1,0 +1,47 @@
+name: sidestep-tunnel
+
+services:
+  server:
+    build:
+      context: ./server
+      network: host
+    restart: unless-stopped
+    environment:
+      UUID: ${UUID:?run scripts/gen-secrets.sh}
+      PRIVATE_KEY: ${PRIVATE_KEY:?run scripts/gen-secrets.sh}
+      SHORT_ID: ${SHORT_ID:?run scripts/gen-secrets.sh}
+      SERVER_NAME: ${SERVER_NAME:-www.microsoft.com}
+      DEST: ${DEST:-www.microsoft.com:443}
+      PORT: "8443"
+      FLOW: ${FLOW-xtls-rprx-vision}
+      CONFIG_TEMPLATE: ${CONFIG_TEMPLATE:-/usr/local/share/xray/config.template.json}
+    ports:
+      - "${SERVER_PORT:-443}:8443"
+
+  client:
+    build:
+      context: ./client
+      network: host
+    restart: unless-stopped
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      SERVER_ADDR: server
+      SERVER_PORT: "8443"
+      UUID: ${UUID:?run scripts/gen-secrets.sh}
+      PUBLIC_KEY: ${PUBLIC_KEY:?run scripts/gen-secrets.sh}
+      SHORT_ID: ${SHORT_ID:?run scripts/gen-secrets.sh}
+      SERVER_NAME: ${SERVER_NAME:-www.microsoft.com}
+      FLOW: ${FLOW-xtls-rprx-vision}
+    ports:
+      - "127.0.0.1:${SOCKS_PORT:-1080}:1080"
+
+  target:
+    image: nginx:alpine
+    command:
+      - sh
+      - -c
+      - echo sidestep-tunnel-ok > /usr/share/nginx/html/index.html && exec nginx -g 'daemon off;'
+    expose:
+      - "80"

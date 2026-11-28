@@ -1,0 +1,52 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      SERVER_PORT: 8443
+      SOCKS_PORT: 1080
+      CONFIG_TEMPLATE: /usr/local/share/xray/config.test.template.json
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate scripts and docs
+        run: |
+          bash -n scripts/*.sh client/install.sh server/entrypoint.sh client/entrypoint.sh
+          test -f LICENSE
+
+      - name: Generate ephemeral test secrets
+        run: ./scripts/gen-secrets.sh
+
+      - name: Validate compose file
+        run: docker compose config >/dev/null
+
+      - name: Build and start the stack
+        run: docker compose up -d --build
+
+      - name: Test traffic through REALITY
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS --max-time 5 --socks5-hostname 127.0.0.1:1080 \
+                http://target/ | grep -q 'sidestep-tunnel-ok'; then
+              echo "PASS: request traversed the REALITY tunnel"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "FAIL: tunnel did not carry the test request" >&2
+          docker compose ps >&2 || true
+          docker compose logs --tail=150 >&2 || true
+          exit 1
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose down -v
